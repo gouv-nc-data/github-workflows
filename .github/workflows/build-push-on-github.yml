@@ -12,13 +12,6 @@ on:
         type: string
         required: false
         default: ""
-      tag_sha:
-        description: >-
-          Pose aussi le SHA complet du commit comme tag (en plus de latest), pour pouvoir
-          déployer ou promouvoir une image précise.
-        type: boolean
-        required: false
-        default: false
 
 env:
   REGISTRY: ghcr.io
@@ -52,8 +45,9 @@ jobs:
           tags: |
             # set latest tag for default branch
             type=raw,value=latest,enable={{is_default_branch}}
-            # SHA complet du commit, sans préfixe (input tag_sha)
-            type=sha,format=long,prefix=,enable=${{ inputs.tag_sha }}
+            # SHA complet du commit, sans préfixe : permet de déployer ou promouvoir
+            # une image précise, ce que latest seul ne permet pas
+            type=sha,format=long,prefix=
 
       # Comportement historique, inchangé : une image, cible par défaut du Dockerfile
       - name: Build and push Docker image
@@ -96,13 +90,13 @@ jobs:
             exit 1
           fi
 
-          # Mêmes tags que pour l'image unique (latest sur la branche par défaut, SHA si tag_sha)
+          # Mêmes tags que pour l'image unique (latest sur la branche par défaut, SHA du commit)
           tag_names=()
           while IFS= read -r tag; do
             if [ -n "$tag" ]; then tag_names+=("${tag##*:}"); fi
           done <<< "$TAGS"
           if [ "${#tag_names[@]}" -eq 0 ]; then
-            echo "::error::Aucun tag à pousser (latest n'est posé que sur la branche par défaut, le SHA qu'avec tag_sha)"
+            echo "::error::Aucun tag à pousser (tags attendus : latest sur la branche par défaut, SHA du commit)"
             exit 1
           fi
 
