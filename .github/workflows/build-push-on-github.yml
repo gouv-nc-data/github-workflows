@@ -2,6 +2,16 @@ name: Build and Push Docker Image on Github
 
 on:
   workflow_call:
+    inputs:
+      images:
+        description: >-
+          Liste JSON des images à construire depuis le Dockerfile racine, une par cible
+          (multi-stage). Chaque entrée : {"target": "<cible>", "suffix": "<suffixe du nom d'image>"}.
+          Exemple : [{"target":"etl","suffix":""},{"target":"api","suffix":"-api"}]
+          Vide (défaut) : une seule image, cible par défaut du Dockerfile, nom du dépôt.
+        type: string
+        required: false
+        default: ""
 
 env:
   REGISTRY: ghcr.io
@@ -36,11 +46,83 @@ jobs:
             # set latest tag for default branch
             type=raw,value=latest,enable={{is_default_branch}}
 
+      # Comportement historique, inchangé : une image, cible par défaut du Dockerfile
       - name: Build and push Docker image
         id: push
+        if: ${{ inputs.images == '' }}
         uses: docker/build-push-action@v3
         with:
           context: .
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+
+      # Plusieurs images (input `images`) : toutes construites dans ce job, avec le même
+      # builder, pour que les étages communs du Dockerfile ne soient construits qu'une fois.
+      - name: Set up Docker Buildx
+        if: ${{ inputs.images != '' }}
+        uses: docker/setup-buildx-action@v3
+
+      # Rend le cache GitHub Actions (type=gha) accessible à `docker buildx` appelé en shell
+      - name: Expose GitHub runtime for the build cache
+        if: ${{ inputs.images != '' }}
+        uses: crazy-max/ghaction-github-runtime@v3
+
+      - name: Build and push Docker images
+        if: ${{ inputs.images != '' }}
+        shell: bash
+        env:
+          IMAGES: ${{ inputs.images }}
+          TAGS: ${{ steps.meta.outputs.tags }}
+          LABELS: ${{ steps.meta.outputs.labels }}
+        run: |
+          set -euo pipefail
+
+          if ! jq -e 'type == "array" and length > 0 and all(.[]; type == "object")' <<< "$IMAGES" > /dev/null; then
+            echo "::error::L'input images doit être une liste JSON non vide d'objets {target, suffix}"
+            exit 1
+          fi
+          if [ "$(jq '[.[] | .suffix // ""] | length - (unique | length)' <<< "$IMAGES")" != "0" ]; then
+            echo "::error::Deux entrées de images ont le même suffix : elles s'écraseraient"
+            exit 1
+          fi
+
+          # Mêmes tags que pour l'image unique (latest sur la branche par défaut)
+          tag_names=()
+          while IFS= read -r tag; do
+            if [ -n "$tag" ]; then tag_names+=("${tag##*:}"); fi
+          done <<< "$TAGS"
+          if [ "${#tag_names[@]}" -eq 0 ]; then
+            echo "::error::Aucun tag à pousser (latest n'est posé que sur la branche par défaut)"
+            exit 1
+          fi
+
+          label_args=()
+          while IFS= read -r label; do
+            if [ -n "$label" ]; then label_args+=(--label "$label"); fi
+          done <<< "$LABELS"
+
+          base="${REGISTRY}/${IMAGE_NAME,,}"
+          count="$(jq 'length' <<< "$IMAGES")"
+          for ((i = 0; i < count; i++)); do
+            target="$(jq -r ".[$i].target // \"\"" <<< "$IMAGES")"
+            suffix="$(jq -r ".[$i].suffix // \"\"" <<< "$IMAGES")"
+            scope="${target:-default}"
+
+            args=()
+            if [ -n "$target" ]; then args+=(--target "$target"); fi
+            for name in "${tag_names[@]}"; do
+              args+=(--tag "${base}${suffix}:${name}")
+            done
+
+            echo "::group::${base}${suffix} (cible : ${scope})"
+            # --provenance=false : même format de manifeste que l'image unique historique
+            docker buildx build . \
+              "${args[@]}" \
+              "${label_args[@]}" \
+              --cache-from "type=gha,scope=${scope}" \
+              --cache-to "type=gha,mode=max,scope=${scope}" \
+              --provenance=false \
+              --push
+            echo "::endgroup::"
+          done

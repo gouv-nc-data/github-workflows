@@ -138,6 +138,31 @@ jobs:
     uses: gouv-nc-data/github-workflows/.github/workflows/build-push-on-github.yml@main
 ```
 
+| | Nom | Requis | Défaut |
+|---|---|---|---|
+| input | `images` | non | `""` |
+
+### Plusieurs images (Dockerfile multi-stage)
+
+`images` est une liste JSON : une image par entrée, construite avec `--target <target>` et poussée vers `ghcr.io/<owner>/<repo><suffix>:latest`. `target` vide = cible par défaut du Dockerfile, `suffix` vide = nom du dépôt.
+
+```yaml
+jobs:
+  build:
+    uses: gouv-nc-data/github-workflows/.github/workflows/build-push-on-github.yml@main
+    with:
+      images: |
+        [
+          {"target": "etl",   "suffix": ""},
+          {"target": "index", "suffix": "-index"},
+          {"target": "api",   "suffix": "-api"}
+        ]
+```
+
+Les images sont construites l'une après l'autre dans le même job : les étages communs du Dockerfile ne sont construits qu'une fois, et le cache GitHub Actions (`type=gha`) est réutilisé d'un run à l'autre. Un nouveau paquet GHCR est créé au premier push de chaque suffixe : penser à régler sa visibilité et ses accès.
+
+Sans `images`, le comportement est inchangé (une image, sans cache).
+
 ---
 
 Les variables (`vars.*`) se définissent dans *Settings → Secrets and variables → Actions* du dépôt appelant ou au niveau de l'organisation.
