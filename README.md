@@ -141,6 +141,9 @@ jobs:
 | | Nom | Requis | Défaut |
 |---|---|---|---|
 | input | `images` | non | `""` |
+| input | `tag_sha` | non | `false` |
+
+Avec `tag_sha: true`, chaque image reçoit aussi le SHA complet du commit comme tag (`ghcr.io/<owner>/<repo>:<sha>`), en plus de `latest`. Utile pour promouvoir ou déployer un commit précis. Ces tags s'accumulent : prévoir une règle de rétention sur le paquet.
 
 ### Plusieurs images (Dockerfile multi-stage)
 
